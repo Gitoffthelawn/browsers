@@ -1,4 +1,4 @@
-import { ListView, Palette } from "std-widgets.slint";
+import { ListView, Palette, Spinner } from "std-widgets.slint";
 import { AppPalette } from "theme.slint";
 import { Layout } from "common.slint";
 
@@ -55,29 +55,7 @@ component BrowserRow inherits Rectangle {
             root.drag-state-changed(self.dragging);
         }
 
-        ta := TouchArea {
-            clicked => { root.open(item.browser-profile-index); }
-            // TouchArea's moved callback only fires while the mouse is pressed (dragging), not on
-            // plain hover.
-            // pointer-event's Move kind fires regardless, which is what we want here - hovering alone
-            // should move focus/highlight to this row.
-            pointer-event(event) => {
-                if (event.kind == PointerEventKind.move) {
-                    root.set-focused(item.filtered-index);
-                }
-            }
-        }
-
-        // declared after ta on purpose: siblings hit-test front-to-back in declaration order, so
-        // being last makes cm the frontmost one. a TouchArea grabs every press it sees regardless of
-        // button, so with cm behind ta a right-click would never reach it no matter how it's sized.
-        // being in front, cm gets first look at every press, handles the right-click/Menu-key itself,
-        // and otherwise ignores the event so it falls through to ta underneath for left-click/hover.
-        // it also still needs an explicit size - it has no visual children of its own (just a
-        // non-visual Menu), so without one it defaults to 0x0 and never receives a click at all.
         cm := ContextMenuArea {
-            width: 100%;
-            height: 100%;
             Menu {
                 for m in item.has-priority-ordering ? [] : [
                     { suffix: "to Top", enabled: !item.is-first, dir: "top" },
@@ -96,6 +74,19 @@ component BrowserRow inherits Rectangle {
                 if item.supports-profiles: MenuItem {
                     title: "Hide all profiles of \{item.browser-name}";
                     activated => { root.hide-app(item.unique-app-id); }
+                }
+            }
+
+            ta := TouchArea {
+                clicked => { root.open(item.browser-profile-index); }
+                // TouchArea's moved callback only fires while the mouse is pressed (dragging), not on
+                // plain hover.
+                // pointer-event's Move kind fires regardless, which is what we want here - hovering alone
+                // should move focus/highlight to this row.
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.move) {
+                        root.set-focused(item.filtered-index);
+                    }
                 }
             }
         }
@@ -117,20 +108,20 @@ component BrowserRow inherits Rectangle {
             // ended up tracking each row's text width instead of lining up across rows
 
             Rectangle {
-                width: 32px;
-                height: 32px;
+                width: Layout.browser-row-height;
+                height: Layout.browser-row-height;
                 Image {
                     source: item.image;
-                    width: icon-size;
-                    height: icon-size;
+                    width: icon-size * AppPalette.text-scale;
+                    height: icon-size * AppPalette.text-scale;
                     image-fit: contain;
                 }
                 Image {
                     source: item.profile-image;
-                    width: 16px;
-                    height: 16px;
-                    x: 32px - self.width - 1px;
-                    y: 32px - self.height - 1px;
+                    width: 16px * AppPalette.text-scale;
+                    height: 16px * AppPalette.text-scale;
+                    x: parent.width - self.width - 1px;
+                    y: parent.height - self.height - 1px;
                     visible: item.profile-image.width > 0;
                 }
             }
@@ -162,15 +153,15 @@ component BrowserRow inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
 
             if item.show-hotkey: Rectangle {
-                width: 18px;
-                height: 18px;
+                width: AppPalette.hotkey-badge-size;
+                height: AppPalette.hotkey-badge-size;
                 border-radius: 5px;
                 border-width: 1px;
                 border-color: AppPalette.secondary-stroke-color;
                 background: highlighted ? AppPalette.hotkey-background-color-hover : AppPalette.secondary-background-color;
                 Text {
                     text: item.hotkey;
-                    font-size: 10px;
+                    font-size: AppPalette.hotkey-label-size;
                     color: highlighted ? AppPalette.hotkey-text-color-hover : AppPalette.muted-label-color;
                 }
             }
@@ -192,6 +183,8 @@ export component MainWindow inherits Window {
     // popup is never meant to be resizable anyway (Rust sizes it based on content), so just turn
     // the hit-region off
     resize-border-width: 0px;
+    // everything in rem scales with this, see AppPalette.text-scale
+    default-font-size: 12px * AppPalette.text-scale;
     // winit derives its own "is this window resizable" purely from min-size < max-size, and
     // recomputes it (silently overriding Rust's one-time set_resizable(false) call) every time
     // this window's layout constraints change - which happens right after launch once the
@@ -199,12 +192,20 @@ export component MainWindow inherits Window {
     // recompute permanently landing on "not resizable" instead of racing Rust's single early
     // call, which is what let the OS resize cursor show up over the window edges when the
     // cursor happened to be there right as the constraints flipped back.
-    // these mirror the size Rust already computes and passes to window().set_size() (see
-    // reposition-main-window/resize-main-window in app.rs) - binding straight to root.width/
-    // root.height instead would be circular (width's own layout info would depend on itself),
-    // which slint-viewer flags as a binding-loop warning that risks a runtime panic.
-    in property <length> pinned-width: 300px;
-    in property <length> pinned-height: 300px;
+    // the size the popup needs for its content. Rust reads these and passes them to
+    // window().set_size() (see reposition-main-window/resize-main-window in app.rs).
+    // binding straight to root.width/root.height instead would be circular (width's own layout
+    // info would depend on itself), which slint-viewer flags as a binding-loop warning that risks
+    // a runtime panic.
+    out property <length> pinned-width: browser-row-width + 2 * dialog-padding;
+    out property <length> pinned-height: dialog-height;
+    // at most max-visible-browsers rows before the list scrolls, and at least 1 in case of errors (or no browsers)
+    property <length> list-height: min(root.max-visible-browsers, max(1, root.browsers.length)) * root.row-height;
+    property <length> dialog-padding: 5px;
+    property <length> row-height: Layout.browser-row-height;
+    property <length> footer-height: AppPalette.footer-height;
+    property <length> browser-row-width: 17.5rem;
+    property <length> dialog-height: list-height + root.footer-height + 3 * dialog-padding;
     min-width: pinned-width;
     max-width: pinned-width;
     min-height: pinned-height;
@@ -216,11 +217,13 @@ export component MainWindow inherits Window {
     // the untruncated URL, shown while hovering url-text
     in property <string> full-url;
     in property <bool> show-set-as-default;
+    // the installed apps are being rescanned
+    in property <bool> refreshing: false;
+    in property <int> max-visible-browsers: 6;
     in property <length> icon-size: 24px;
     in-out property <bool> incognito-mode: false;
     in-out property <int> focused-index: 0;
     property <bool> browser-drag-active: false;
-    out property <length> delete-drop-area-height: 48px;
 
     callback open-browser(int);
     callback activate-focused();
@@ -243,17 +246,7 @@ export component MainWindow inherits Window {
 
     function ensure-focused-visible() {
         if (root.browsers.length > 0) {
-            let row-height = Layout.browser-row-height;
-            let row-top = root.focused-index * row-height;
-            let row-bottom = row-top + row-height;
-            let visible-top = -browser-list.content-y;
-            let visible-bottom = visible-top + browser-list.visible-height;
-
-            if (row-top < visible-top) {
-                browser-list.content-y = -row-top;
-            } else if (row-bottom > visible-bottom) {
-                browser-list.content-y = browser-list.visible-height - row-bottom;
-            }
+            browser-list.ensure-row-visible(root.focused-index, ScrollBehavior.instant);
         }
     }
 
@@ -266,10 +259,11 @@ export component MainWindow inherits Window {
 
         dialog := Rectangle {
             width: 100%;
-            height: root.pinned-height - root.delete-drop-area-height;
+            height: root.dialog-height;
             background: AppPalette.background-color;
             border-color: AppPalette.stroke-color;
-            border-width: 1px;
+            // a hairline: one device pixel on a Retina screen, like native macOS windows
+            border-width: 0.5px;
             border-radius: 7px;
 
             fs := FocusScope {
@@ -325,11 +319,12 @@ export component MainWindow inherits Window {
                 KeyBinding { keys: @keys("9"); activated => { root.open-hotkey(8); } }
 
                 VerticalLayout {
-                    padding: 5px;
-                    spacing: 5px;
+                    padding: root.dialog-padding;
+                    spacing: root.dialog-padding;
 
                     browser-list-container := Rectangle {
                         vertical-stretch: 1;
+                        min-height: 0px;
                         clip: true;
 
                         property <length> row-height: Layout.browser-row-height;
@@ -384,7 +379,9 @@ export component MainWindow inherits Window {
                     }
 
                     HorizontalLayout {
-                        height: 18px;
+                        height: root.footer-height;
+                        // keeps the options button off the corner
+                        padding-right: 0.55rem;
                         urlTa := TouchArea {
                             clicked => { root.copy-link(); }
                             Text {
@@ -396,6 +393,15 @@ export component MainWindow inherits Window {
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
+                        if root.refreshing: Rectangle {
+                            width: root.footer-height;
+                            Spinner {
+                                width: 1.2rem;
+                                height: 1.2rem;
+                                indeterminate: true;
+                                accessible-label: "Refreshing";
+                            }
+                        }
                         om := ContextMenuArea {
                             Menu {
                                 MenuItem {
@@ -435,18 +441,22 @@ export component MainWindow inherits Window {
                             // to it as a sibling, so .show()'s point argument and mouse-x/mouse-y
                             // below share the same coordinate space
                             optionsTa := TouchArea {
-                                width: 18px;
-                                height: 18px;
+                                width: root.footer-height;
+                                height: root.footer-height;
                                 clicked => { om.show({x: self.mouse-x, y: self.mouse-y}); }
                                 Rectangle {
-                                    width: 18px;
-                                    height: 18px;
-                                    border-radius: 9px;
+                                    width: root.footer-height;
+                                    height: root.footer-height;
+                                    border-radius: root.footer-height / 2;
                                     background: optionsTa.has-hover ? AppPalette.highlight-background-color : transparent;
-                                    Text {
-                                        text: "⋮";
-                                        font-size: 15px;
-                                        color: AppPalette.muted-label-color;
+                                    // dots drawn as shapes, a "⋮" glyph depends on the font
+                                    for i in 3: Rectangle {
+                                        width: 0.22rem;
+                                        height: self.width;
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2 + (i - 1) * 0.37rem;
+                                        border-radius: self.width / 2;
+                                        background: AppPalette.muted-label-color;
                                     }
                                 }
                             }
@@ -454,17 +464,55 @@ export component MainWindow inherits Window {
                     }
                 }
 
+                // the drop target for hiding a profile. While a row is dragged it covers the URL row,
+                // so the window needs no extra (transparent) area for it
+                if root.browser-drag-active: delete-drop-target := Rectangle {
+                    x: root.dialog-padding;
+                    y: parent.height - root.dialog-padding - root.footer-height;
+                    width: parent.width - 2 * root.dialog-padding;
+                    height: root.footer-height;
+                    border-radius: 5px;
+                    border-width: 1px;
+                    border-color: delete-drop-area.has-drag ? #ef4444 : #991b1b;
+                    background: delete-drop-area.has-drag ? #b91c1c : #7f1d1d;
+
+                    Text {
+                        text: delete-drop-area.has-drag
+                            ? "Release to hide profile"
+                            : "Drop here to hide profile";
+                        color: white;
+                        font-size: 1rem;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    delete-drop-area := DropArea {
+                        width: 100%;
+                        height: 100%;
+
+                        can-drop(event) => {
+                            return root.can-drop-browser(event, 0);
+                        }
+
+                        dropped(event) => {
+                            root.browser-delete-dropped(event);
+                            return event.proposed-action;
+                        }
+                    }
+                }
+
                 // full URL on hover. Drawn inside the window, as a Tooltip would be clipped at its
                 // edge. Grows upwards from the URL row, so it fits much longer URLs.
                 // parent is the dialog's FocusScope, so the box ends 27px above its bottom (5px
-                // padding + 18px URL row + 4px gap).
+                // padding + footer row (18px at default text size) + 4px gap).
                 if urlTa.has-hover: Rectangle {
                     // the longest the box can get; whatever doesn't fit is elided
-                    property <length> max-box-height: parent.height - 32px;
+                    property <length> max-box-height: parent.height - 14px - root.footer-height;
                     x: 5px;
                     width: parent.width - 10px;
                     height: min(url-measure.preferred-height + 12px, self.max-box-height);
-                    y: parent.height - 27px - self.height;
+                    y: parent.height - 9px - root.footer-height - self.height;
                     background: AppPalette.secondary-background-color;
                     border-radius: 5px;
                     border-width: 1px;
@@ -481,47 +529,6 @@ export component MainWindow inherits Window {
                         // URLs have no spaces to break at
                         wrap: char-wrap;
                         overflow: elide;
-                    }
-                }
-            }
-        }
-
-        delete-drop-slot := Rectangle {
-            width: 100%;
-            height: root.delete-drop-area-height;
-
-            if root.browser-drag-active: delete-drop-target := Rectangle {
-                x: 5px;
-                y: 5px;
-                width: parent.width - 10px;
-                height: parent.height - 5px;
-                border-radius: 7px;
-                border-width: 1px;
-                border-color: delete-drop-area.has-drag ? #ef4444 : #991b1b;
-                background: delete-drop-area.has-drag ? #b91c1c : #7f1d1d;
-
-                Text {
-                    text: delete-drop-area.has-drag
-                        ? "Release to hide profile"
-                        : "Drop here to hide profile";
-                    color: white;
-                    font-size: 13px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                delete-drop-area := DropArea {
-                    width: 100%;
-                    height: 100%;
-
-                    can-drop(event) => {
-                        return root.can-drop-browser(event, 0);
-                    }
-
-                    dropped(event) => {
-                        root.browser-delete-dropped(event);
-                        return event.proposed-action;
                     }
                 }
             }

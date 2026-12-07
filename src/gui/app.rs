@@ -12,6 +12,8 @@ use crate::MessageToMain;
 use crate::gui::app_state::{UIBrowser, UISettings, get_filtered_browsers};
 use crate::gui::generated::{AboutWindow, MainWindow, SettingsWindow};
 use crate::gui::icon_loader::IconLoader;
+#[cfg(target_os = "linux")]
+use crate::gui::wayland_activation;
 use crate::gui::{about_window, main_window, screen, settings_window, theme};
 use crate::{MoveTo, UrlOpenInfo};
 
@@ -30,6 +32,8 @@ pub struct AppState {
     pub restorable_app_profiles: Vec<UIBrowser>,
     pub show_set_as_default: bool,
     pub ui_settings: UISettings,
+    #[cfg(target_os = "linux")]
+    pub(super) pending_link: Option<wayland_activation::PendingLink>,
 }
 
 #[derive(Clone)]
@@ -75,9 +79,13 @@ pub fn new(
         restorable_app_profiles,
         show_set_as_default,
         ui_settings,
+        #[cfg(target_os = "linux")]
+        pending_link: None,
     }));
 
     apply_theme(&state);
+    apply_text_scale(&state);
+    apply_max_visible_browsers(&state);
     refresh_main_window_model(&state);
     reposition_main_window(&state);
     wire_main_window(&state);
@@ -94,6 +102,32 @@ pub fn apply_theme(state: &SharedState) {
     if let Some(w) = &st.about_window {
         theme::apply_to_window(scheme, w);
     }
+}
+
+// the main window's width and height follow the text size, so it needs a resize too
+pub fn apply_text_scale(state: &SharedState) {
+    let scale = theme::text_scale(state.borrow().ui_settings.visual_settings.text_size);
+    state
+        .borrow()
+        .main_window
+        .global::<crate::gui::generated::AppPalette>()
+        .set_text_scale(scale);
+    resize_main_window(state);
+}
+
+pub const MIN_VISIBLE_BROWSERS: i32 = 1;
+pub const MAX_VISIBLE_BROWSERS: i32 = 20;
+
+pub fn apply_max_visible_browsers(state: &SharedState) {
+    let max = state
+        .borrow()
+        .ui_settings
+        .visual_settings
+        .max_visible_browsers;
+    // clamped like the Settings spin box, so a hand-edited config can't make the list vanish
+    let max = max.clamp(MIN_VISIBLE_BROWSERS, MAX_VISIBLE_BROWSERS);
+    state.borrow().main_window.set_max_visible_browsers(max);
+    resize_main_window(state);
 }
 
 pub fn refresh_main_window_model(state: &SharedState) {
@@ -134,7 +168,7 @@ pub fn refresh_main_window_model(state: &SharedState) {
 }
 
 // builds a zero-arg callback handler that just fires a message at main - shared by every
-// no-argument callback (refresh, set-browsers-default, ...) that both the main and settings
+// no-argument callback (set-browsers-default, ...) that both the main and settings
 // windows expose and wire up identically
 pub fn forward_handler(
     state: &SharedState,
@@ -143,6 +177,17 @@ pub fn forward_handler(
     let state = state.clone();
     move || {
         let _ = state.borrow().main_sender.send(to_message());
+    }
+}
+
+// builds the Refresh handler of the main and settings windows.
+// The main window shows a spinner until UiHandle::refresh_completed.
+pub fn refresh_handler(state: &SharedState) -> impl Fn() + 'static {
+    let state = state.clone();
+    move || {
+        let st = state.borrow();
+        st.main_window.set_refreshing(true);
+        let _ = st.main_sender.send(MessageToMain::Refresh);
     }
 }
 
@@ -186,59 +231,75 @@ pub fn clear_on_close<W: ComponentHandle + 'static>(
     });
 }
 
-// sets the window's pinned/actual size for the given browser count, returning that size so
-// callers that also need to reposition (see reposition_main_window) don't recompute it
-fn apply_main_window_size(win: &MainWindow, browser_count: usize) -> (f32, f32) {
-    let row_height = win
-        .global::<crate::gui::generated::Layout>()
-        .get_browser_row_height();
-    let dialog_size = main_window::recalculate_window_size(browser_count, row_height);
-    // the extra transparent part of the borderless window becomes a delete target while a
-    // browser row is being dragged
-    let size = (
-        dialog_size.0,
-        dialog_size.1 + win.get_delete_drop_area_height(),
-    );
+// Sizing and placing the main window.
+// Positions are the window's top-left corner in logical desktop pixels, and a work area is a
+// monitor's usable part (without the menu bar, Dock or taskbar).
 
-    // keeps min-size == max-size in main_window.slint, so winit's own resizable-from-constraints
-    // logic never re-derives "resizable" from the window's natural (much wider) content bounds
-    win.set_pinned_width(size.0);
-    win.set_pinned_height(size.1);
+// opens at the cursor, on the monitor the cursor is on - only for a genuinely new appearance
+// (initial launch, or a new URL opened while already running), not a same-URL refresh of an
+// already-visible window
+pub fn reposition_main_window(state: &SharedState) {
+    let win = state.borrow().main_window.clone_strong();
+    let (mouse, work_area) = screen::mouse_position_and_work_area();
+    resize_and_place_main_window(&win, mouse, work_area);
+}
+
+// for refreshing an already-visible window's content (Refresh, restoring a hidden profile, a new
+// text size or browser limit): it stays where it is and on the monitor it is on, except that a
+// bigger window is moved back inside that monitor's edges
+pub fn resize_main_window(state: &SharedState) {
+    let win = state.borrow().main_window.clone_strong();
+    let corner = main_window_corner(&win);
+    let work_area = main_window_work_area(&win);
+    resize_and_place_main_window(&win, corner, work_area);
+}
+
+// sets the window's size to the one main_window.slint computes for its content (it depends on the
+// browser model and the text size), then moves it as close to `wanted` as it can while all of it
+// stays inside `work_area`
+fn resize_and_place_main_window(win: &MainWindow, wanted: screen::Point, work_area: screen::Rect) {
+    let size = (win.get_pinned_width(), win.get_pinned_height());
     win.window()
         .set_size(slint::LogicalSize::new(size.0, size.1));
-    size
+
+    let position = main_window::calculate_window_position(wanted, work_area, size);
+    // Only move if that changes anything. Where the platform can't tell the window's position
+    // (Wayland), it is reported as (0, 0), and "moving" there would send the window to the corner.
+    let current = main_window_corner(win);
+    if position.x != current.x || position.y != current.y {
+        win.window()
+            .set_position(slint::LogicalPosition::new(position.x, position.y));
+    }
 }
 
-// resizes and moves the window to the cursor - only for a genuinely new appearance (initial
-// launch, or a new URL opened while already running), not a same-URL refresh of an already-visible
-// window
-pub fn reposition_main_window(state: &SharedState) {
-    let st = state.borrow();
-    let browser_count = st.filtered_browsers.len();
-    let win = st.main_window.clone_strong();
-    drop(st);
-
-    let (mouse, work_area) = screen::mouse_position_and_work_area();
-    let size = apply_main_window_size(&win, browser_count);
-    let position = main_window::calculate_window_position(mouse, work_area, size);
-
-    win.window()
-        .set_position(slint::LogicalPosition::new(position.x, position.y));
+fn main_window_corner(win: &MainWindow) -> screen::Point {
+    let corner = win
+        .window()
+        .position()
+        .to_logical(win.window().scale_factor());
+    screen::Point {
+        x: corner.x,
+        y: corner.y,
+    }
 }
 
-// resizes for the current browser count without moving it - for refreshing an already-visible
-// window's content (Refresh, restoring a hidden profile)
-pub fn resize_main_window(state: &SharedState) {
-    let st = state.borrow();
-    let browser_count = st.filtered_browsers.len();
-    let win = st.main_window.clone_strong();
-    drop(st);
-
-    apply_main_window_size(&win, browser_count);
+// the work area of the monitor the window is on. The monitor is the one under the window's center,
+// so a window straddling two monitors counts as being on the one that has most of it.
+// (Not the cursor's monitor, which can be another one, e.g. while the cursor is over Settings.)
+fn main_window_work_area(win: &MainWindow) -> screen::Rect {
+    let corner = main_window_corner(win);
+    let size = win.window().size().to_logical(win.window().scale_factor());
+    screen::work_area_at(screen::Point {
+        x: corner.x + size.width / 2.0,
+        y: corner.y + size.height / 2.0,
+    })
 }
 
 fn wire_main_window(state: &SharedState) {
     let win = state.borrow().main_window.clone_strong();
+
+    #[cfg(target_os = "linux")]
+    wayland_activation::watch_for_tokens(state);
 
     {
         let state = state.clone();
@@ -266,7 +327,7 @@ fn wire_main_window(state: &SharedState) {
             }
         });
     }
-    win.on_refresh(forward_handler(state, || MessageToMain::Refresh));
+    win.on_refresh(refresh_handler(state));
     win.on_set_browsers_default(forward_handler(state, || {
         MessageToMain::SetBrowsersAsDefaultBrowser
     }));
@@ -414,11 +475,16 @@ fn open_browser(state: &SharedState, browser_profile_index: i64) {
     if browser_profile_index < 0 {
         return;
     }
+    #[cfg(target_os = "linux")]
+    if wayland_activation::defer_open_link(state, browser_profile_index as usize) {
+        return;
+    }
     let st = state.borrow();
     let _ = st.main_sender.send(MessageToMain::OpenLink(
         browser_profile_index as usize,
         st.main_window.get_incognito_mode(),
         st.url.clone(),
+        None,
     ));
 }
 
@@ -471,6 +537,10 @@ impl UiHandle {
         });
     }
 
+    pub fn refresh_completed(&self) {
+        self.with_state(|state| state.borrow().main_window.set_refreshing(false));
+    }
+
     pub fn cleaned_url_opened(&self, info: UrlOpenInfo) {
         self.with_state(move |state| {
             {
@@ -481,7 +551,12 @@ impl UiHandle {
             refresh_main_window_model(state);
             reposition_main_window(state);
             let win = state.borrow().main_window.clone_strong();
-            win.window().show().ok();
+            // macos: a second show() before the first frame leaves the window
+            // invisible for good, so only show a window that isn't shown yet
+            // workaround for https://github.com/slint-ui/slint/issues/15262
+            if !win.window().is_visible() {
+                win.window().show().ok();
+            }
             win.invoke_grab_focus();
         });
     }
@@ -516,7 +591,9 @@ pub fn run(state: &SharedState) {
     #[cfg(target_os = "windows")]
     hide_main_window_from_taskbar(&win);
 
-    slint::run_event_loop().ok();
+    if let Err(err) = slint::run_event_loop() {
+        tracing::error!("event loop failed: {err}");
+    }
 }
 
 // waits for the native window to exist (it doesn't until run_event_loop() starts, so this

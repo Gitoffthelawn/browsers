@@ -1,6 +1,6 @@
 [package]
 name = "browsers"
-version = "0.8.6"
+version = "1.0.2"
 authors = ["Madis Liias <madisliias@gmail.com>"]
 edition = "2024"
 description = "Browsers"
@@ -24,8 +24,8 @@ rolling-file = { git = "https://github.com/browsers-software/rolling-file-rs.git
 
 dirs = "7.0.0"
 
-toml = "1.1.4"
-serde_json = "1.0.151"
+toml = "1.2.3"
+serde_json = "1.0.154"
 serde = { version = "1.0.229", features = ["derive"] }
 
 # UI library
@@ -35,29 +35,29 @@ serde = { version = "1.0.229", features = ["derive"] }
 # - skip-taskbar (Windows),
 # - the macOS window level (visible across Spaces, Settings/About stacking above the main window)
 #   and disabling resizing, see gui::app::run
-slint = { version = "1.18.1", features = ["unstable-winit-030"] }
+slint = { version = "1.19.1", features = ["unstable-winit-030"] }
 
 # decodes browser/profile icon files into slint::Image, also used by the platform icon-extraction code
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 # parse urls
-url = "2.5.8"
+url = "2.5.9"
 
 # parse url rules
-globset = "0.4.20"
+globset = "0.4.22"
 
 # Parse .ini files (e.g Firefox profiles.ini)
-configparser = "3.2.0"
+configparser = "3.3.0"
 
 # Hash Firefox path with cityhash64, to map it to
 # locked installation in profiles.ini
 naive-cityhash = "0.2.0"
 
 # Read Firefox selectable profiles (Profile Groups/<StoreID>.sqlite)
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 
 # To create lazy static variables
-lazy_static = "1.5.0"
+lazy_static = "1.5.1"
 
 # clipboard access (copy URL to clipboard) - keep this version matching what i-slint-backend-winit
 # wants internally, so Cargo resolves to one shared copy instead of two
@@ -66,7 +66,7 @@ copypasta = "0.10"
 # Linux sometimes has only scalable icon (svg)
 # Slint also uses it, so keep the version matching Slint's to share one copy.
 # No text support is needed for icons, so default-features=false
-resvg = { version = "0.48", default-features = false }
+resvg = { version = "0.49", default-features = false }
 
 # macOS Core Foundation bindings
 # small selection of Core Foundation libs I happen to need
@@ -74,22 +74,18 @@ resvg = { version = "0.48", default-features = false }
 # for macos_native
 objc2-foundation = "0.3.2"
 objc2-app-kit = "0.3.2"
-objc2 = "0.6.4"
+objc2 = "0.6.5"
 
 # for mac_paths (to get unsandboxed_home_dir for mac)
-libc = "0.2.189"
+libc = "0.2.191"
 
-# macOS-only.
 # femtovg (Slint's default renderer elsewhere) has no font hinting and that causes small-text
 # artifacts - Skia delegates to CoreText instead, which fixes it.
-# kept this macOS-only because it needs a full native build or a matching prebuilt binary per
-# target, and building from source failed outright for x86_64-pc-windows-gnu (no MSVC toolchain
-# available for that).
-# picked at runtime via SLINT_BACKEND=skia in main.rs.
+# Also used on Windows, see below. Picked at runtime in main.rs.
 #
 # Must stay in sync with the other `slint` entry above (same version, same features union) or
 # Cargo fails to unify the two.
-slint = { version = "1.18.1", features = ["renderer-skia"] }
+slint = { version = "1.19.1", features = ["renderer-skia"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # global cursor position on X11, to put the popup where the mouse is (macOS/Windows do this
@@ -101,13 +97,13 @@ xdg-mime = "^0.4.0"
 
 # override ontconfig-dlopen to use dlopen, so it can be cross-compiled
 fontique = {
-    version = "0.11", # major and minor version must match what Slint is using
+    version = "0.12", # major and minor version must match what Slint is using
     default-features = false,
     features = ["fontconfig-dlopen", "std"]
 }
 
 # to find application .desktop files
-freedesktop-desktop-entry = "0.8.2"
+freedesktop-desktop-entry = "0.8.4"
 
 # to find icon theme and icon;
 freedesktop-icons = "0.4.0"
@@ -134,15 +130,21 @@ winsplit = "0.1.0"
 # Replacement for fs::canonicalize, but returns normal path instead of the `\\?` prefixed path
 dunce = "1.0.5"
 
+# Skia draws with Direct3D on Windows. femtovg needs OpenGL, which is missing on some setups
+# (e.g. CrossOver), and the app then exits without showing a window.
+# MSVC only: building Skia failed for x86_64-pc-windows-gnu, which keeps femtovg.
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))'.dependencies]
+slint = { version = "1.19.1", features = ["renderer-skia"] }
+
 [build-dependencies]
-slint-build = "1.18.1"
+slint-build = "1.19.1"
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 # To embed .ico into .exe
 # Requires rc.exe from the Windows SDK (or windres.exe and ar.exe from minGW64)
 winres = "0.1.12"
 
-# statically link vcruntime140.dll instead of requiring user to install the runtime
+# statically link the C/C++ runtime, but not the Universal CRT, see .cargo/config.toml
 static_vcruntime = "3.0.0"
 
 #[profile.dev]

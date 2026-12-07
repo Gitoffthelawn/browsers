@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tracing::info;
-use url::Url;
 use url::form_urlencoded::byte_serialize;
+use url::{Position, Url};
 
 use crate::url_rule::UrlGlobMatcher;
 use crate::{
     CommonBrowserProfile, InstalledAppProfiles, InstalledBrowserProfile, chromium_profiles_parser,
-    firefox_profiles_parser, paths, slack_profiles_parser, slack_url_parser, url_rule,
+    firefox_profiles_parser, ladybird_profiles_parser, paths, slack_profiles_parser,
+    slack_url_parser, url_rule,
 };
 
 // Holds list of custom SupportedApp configurations
@@ -21,6 +22,7 @@ pub struct SupportedAppRepository {
     chromium_user_dir_base: PathBuf,
     firefox_user_dir_base: PathBuf,
     new_firefox_user_dir_base: PathBuf,
+    ladybird_user_dir_base: PathBuf,
     supported_apps: HashMap<String, SupportedApp>,
 }
 
@@ -36,6 +38,8 @@ enum AppKind {
     GENERIC,
     CHROMIUM,
     FIREFOX,
+    LADYBIRD,
+    DISCORD,
     SLACK,
     LINEAR,
     MIMESTREAM,
@@ -82,6 +86,7 @@ impl SupportedAppRepository {
             chromium_user_dir_base: paths::get_chrome_user_dir_root(),
             firefox_user_dir_base: paths::get_firefox_user_dir_root(),
             new_firefox_user_dir_base: paths::get_new_firefox_user_dir_root(),
+            ladybird_user_dir_base: paths::get_ladybird_user_dir_root(),
             supported_apps: HashMap::new(),
         };
         repository.generate_app_id_to_supported_app();
@@ -256,6 +261,16 @@ impl SupportedAppRepository {
                 AppOS::MAC => self.create_firefox_based_mac(app_id, config_dir_relative),
                 AppOS::WINDOWS => self.create_firefox_based_windows(app_id, config_dir_relative),
             },
+            AppKind::LADYBIRD => self.create_ladybird_based(app_config.os, app_id),
+            AppKind::DISCORD => {
+                let restricted_domain_patterns = vec!["discord.com".to_string()];
+                Self::create_generic_app_with_url(
+                    app_config.os,
+                    app_id,
+                    restricted_domain_patterns,
+                    convert_discord_uri,
+                )
+            }
             AppKind::LINEAR => {
                 let restricted_domain_patterns = vec!["linear.app".to_string()];
                 Self::create_generic_app(app_config.os, app_id, restricted_domain_patterns)
@@ -530,6 +545,32 @@ impl SupportedAppRepository {
             },
             incognito_args: vec!["--private-window".to_string()],
             url_transform_fn: firefox_url_transform_fn,
+            url_as_first_arg: true,
+        }
+    }
+
+    fn create_ladybird_based(&self, os: AppOS, app_id: &str) -> SupportedApp {
+        let app_identifier = Self::create_app_identifier(os, app_id);
+        return Self::ladybird_based_app(
+            app_identifier,
+            self.ladybird_user_dir_base.join("Ladybird"),
+        );
+    }
+
+    fn ladybird_based_app(app_id: AppIdentifier, app_config_dir_absolute: PathBuf) -> SupportedApp {
+        SupportedApp {
+            app_id: app_id,
+            app_config_dir_absolute: app_config_dir_absolute,
+            snap_app_config_dir_absolute: PathBuf::new(),
+            macos_sandbox_app_config_dir_absolute: PathBuf::new(),
+            find_profiles_fn: Some(ladybird_profiles_parser::find_ladybird_profiles),
+            restricted_url_matchers: vec![],
+            profile_args_fn: |profile_cli_arg_value| {
+                vec!["--profile".to_string(), profile_cli_arg_value.to_string()]
+            },
+            // Ladybird has no command line option for private windows
+            incognito_args: vec![],
+            url_transform_fn: |_, url| url.to_string(),
             url_as_first_arg: true,
         }
     }
@@ -859,10 +900,8 @@ fn convert_mimestream_uri(_: &CommonBrowserProfile, url_str: &str) -> String {
     if result.is_err() {
         return "".to_string();
     }
-    let mut url = result.unwrap();
-    let _ = url.set_scheme("mimestream");
-
-    return url.as_str().to_string();
+    let original_url = result.unwrap();
+    return replace_url_scheme(original_url, "mimestream");
 }
 
 fn convert_slack_uri(common_browser_profile: &CommonBrowserProfile, url_str: &str) -> String {
@@ -887,10 +926,28 @@ fn convert_workflowy_uri(_: &CommonBrowserProfile, url_str: &str) -> String {
     if result.is_err() {
         return "".to_string();
     }
-    let mut url = result.unwrap();
-    let _ = url.set_scheme("workflowy");
+    let original_url = result.unwrap();
+    return replace_url_scheme(original_url, "workflowy");
+}
 
-    return url.as_str().to_string();
+// replaces https scheme with discord scheme
+fn convert_discord_uri(_: &CommonBrowserProfile, url_str: &str) -> String {
+    let result = Url::parse(url_str);
+    if result.is_err() {
+        return "".to_string();
+    }
+    let original_url = result.unwrap();
+
+    return replace_url_scheme(original_url, "discord");
+}
+
+// url::Url::set_scheme does not allow changing https scheme to custom scheme
+// because url rules might differ.
+// So re-create the url instead.
+fn replace_url_scheme(url: Url, new_scheme: &str) -> String {
+    return Url::parse(&format!("{}{}", new_scheme, &url[Position::AfterScheme..]))
+        .map(|url| url.to_string())
+        .unwrap_or_default();
 }
 
 fn convert_spotify_uri(_: &CommonBrowserProfile, url_str: &str) -> String {

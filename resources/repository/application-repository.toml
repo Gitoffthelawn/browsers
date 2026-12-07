@@ -471,6 +471,27 @@ kind = "FIREFOX"
 os = "WINDOWS"
 
 [[apps]]
+id = "com.hnc.Discord"
+kind = "DISCORD"
+os = "MAC"
+
+[[apps]]
+id = "discord"
+kind = "DISCORD"
+os = "LINUX"
+
+# Snap package uses discord_discord.desktop
+[[apps]]
+id = "discord_discord"
+kind = "DISCORD"
+os = "LINUX"
+
+[[apps]]
+id = "URL:Discord Protocol"
+kind = "DISCORD"
+os = "WINDOWS"
+
+[[apps]]
 id = "com.linear"
 kind = "LINEAR"
 os = "MAC"
@@ -553,3 +574,13 @@ os = "LINUX"
 id = "URL:Zoom Launcher"
 kind = "ZOOM"
 os = "WINDOWS"
+
+[[apps]]
+id = "org.ladybird.Ladybird"
+kind = "LADYBIRD"
+os = "MAC"
+
+[[apps]]
+id = "org.ladybird.Ladybird"
+kind = "LADYBIRD"
+os = "LINUX"

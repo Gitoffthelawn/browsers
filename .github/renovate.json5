@@ -3,14 +3,28 @@
   extends: [
     'config:recommended',
   ],
+  // For crates, GitHub Actions and CI tools.
+  // Renovate ignores this for security fixes and creates those PRs immediately.
+  minimumReleaseAge: '3 days',
+  // get PRs for known vulnerabilities in direct dependencies
+  osvVulnerabilityAlerts: true,
+  customManagers: [
+    {
+      // versions of tools installed with "cargo install" in CI
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github/workflows/ci\\.yml$/'],
+      matchStrings: ['cargo install (?<depName>[\\w-]+) --version (?<currentValue>[\\d.]+)'],
+      datasourceTemplate: 'crate',
+    },
+  ],
   packageRules: [
     {
       // must match the major/minor version Slint uses
       matchPackageNames: [
         'fontique'
       ],
-      // 0.11.x
-      allowedVersions: '~0.11',
+      // 0.12.x
+      allowedVersions: '~0.12',
     },
     {
       // must match the major/minor version winit (via Slint) uses, so Cargo resolves to one copy
@@ -25,8 +39,8 @@
       matchPackageNames: [
         'resvg'
       ],
-      // 0.48.x
-      allowedVersions: '~0.48',
+      // 0.49.x
+      allowedVersions: '~0.49',
     },
   ],
 }

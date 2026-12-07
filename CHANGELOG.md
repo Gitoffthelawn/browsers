@@ -5,7 +5,58 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [unreleased]
+## [Unreleased]
+
+## [1.0.2] - 2026-12-06
+
+### Fixed
+
+- Settings and About: Fix a long directory path (e.g. Resources in the Microsoft Store version of the app)
+  making the window content wider than the window. Long paths now wrap
+
+## [1.0.1] - 2026-12-05
+
+### Fixed
+
+- Windows: Fix the app not starting when the Microsoft Visual C++ Redistributable is missing or outdated.
+  The Redistributable is no longer needed
+
+## [1.0.0] - 2026-12-05
+
+### Changed
+
+- Windows: draw the UI with Direct3D (Skia) instead of OpenGL
+
+### Fixed
+
+- Windows: Fix the main window not showing when OpenGL is not available
+- Log the error if the app exits because its window cannot be shown
+
+## [0.8.9] - 2026-11-30
+
+### Fixed
+
+- macOS: Fix an issue where the main window does not show
+
+## [0.8.8] - 2026-11-27
+
+### Added
+
+- Show a spinner in the main window while Refresh is running
+
+### Fixed
+
+- Fix opening the wrong browser after Refresh, and update the list of hidden profiles on Refresh too
+
+## [0.8.7] - 2026-11-23
+
+### Added
+
+- Settings: "Text size" (Normal, Large, Larger) to scale the main window
+- Settings: "Visible browsers" to choose how many browsers the main window shows before the list scrolls
+- Settings: "Test a URL" to see which rule (or the default) would open a link
+- Ladybird profiles (needs a Ladybird build from 2026-07-13 or later)
+- Support Discord app for discord.com links
 
 ## [0.8.6] - 2026-11-06
 
@@ -449,7 +500,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Initial Release
 
-[unreleased]: https://github.com/Browsers-software/browsers/compare/0.8.6..HEAD
+[unreleased]: https://github.com/Browsers-software/browsers/compare/1.0.1..HEAD
+
+[1.0.1]: https://github.com/Browsers-software/browsers/releases/tag/1.0.1
+
+[1.0.0]: https://github.com/Browsers-software/browsers/releases/tag/1.0.0
+
+[0.8.9]: https://github.com/Browsers-software/browsers/releases/tag/0.8.9
+
+[0.8.8]: https://github.com/Browsers-software/browsers/releases/tag/0.8.8
+
+[0.8.7]: https://github.com/Browsers-software/browsers/releases/tag/0.8.7
 
 [0.8.6]: https://github.com/Browsers-software/browsers/releases/tag/0.8.6
 
@@ -479,7 +540,7 @@ Initial Release
 
 [0.6.0]: https://github.com/Browsers-software/browsers/releases/tag/0.6.0
 
-[0.5.8]: https://github.com/Browsers-software/browsers/releases/tag/0.5.9
+[0.5.9]: https://github.com/Browsers-software/browsers/releases/tag/0.5.9
 
 [0.5.8]: https://github.com/Browsers-software/browsers/releases/tag/0.5.8
 

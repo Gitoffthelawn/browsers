@@ -15,21 +15,36 @@ export global AppPalette {
         ? scheme-override == ColorScheme.dark
         : Palette.color-scheme == ColorScheme.dark;
 
-    out property <color> background-color: dark ? rgba(38, 38, 38, 0.9) : rgba(217, 217, 217, 0.9);
+    out property <color> background-color: dark ? rgba(38, 38, 38, 0.9) : rgba(236, 236, 236, 0.9);
     out property <color> label-color: dark ? #ffffff : #000000;
     out property <color> secondary-label-color: dark ? rgb(190, 190, 190) : rgb(30, 30, 30);
     out property <color> muted-label-color: rgb(128, 128, 128);
-    out property <color> stroke-color: dark ? rgba(255, 255, 255, 0.1) : rgba(179, 179, 179, 0.9);
+    // none in light mode: macOS already draws an outline of its own there, and ours right next to it
+    // made the window edge look several pixels wide
+    out property <color> stroke-color: dark ? rgba(255, 255, 255, 0.1) : transparent;
     out property <color> secondary-stroke-color: rgba(102, 102, 102, 0.9);
-    out property <color> highlight-background-color: rgba(255, 255, 255, 0.25);
-    out property <color> secondary-background-color: dark ? rgb(38, 38, 38) : rgb(215, 215, 215);
+    // white on the light background has to be stronger than on the dark one to still show
+    out property <color> highlight-background-color: dark ? rgba(255, 255, 255, 0.25) : rgba(255, 255, 255, 0.6);
+    // just off the background, like before
+    out property <color> secondary-background-color: dark ? rgb(38, 38, 38) : rgb(232, 232, 232);
     out property <color> accent-color: rgb(25, 90, 194);
     out property <color> text-color: dark ? rgb(240, 240, 234) : rgb(10, 10, 10);
     out property <color> about-background-color: dark ? rgb(27, 32, 32) : rgb(236, 236, 236);
 
-    out property <length> browser-label-size: 12px;
-    out property <length> profile-label-size: 11px;
-    out property <length> url-label-size: 12px;
+    // the user's Text size setting (1 = normal), set from Rust. MainWindow multiplies its
+    // default-font-size with it, which scales everything below (they are in rem, 1rem = 12px at
+    // normal size)
+    in property <float> text-scale: 1;
+
+    // a global can't convert rem to px itself, so these are relative-font-size and get converted
+    // where they are used
+    out property <relative-font-size> browser-label-size: 1rem;
+    out property <relative-font-size> profile-label-size: (11 / 12) * 1rem;
+    out property <relative-font-size> url-label-size: 1rem;
+    out property <relative-font-size> hotkey-label-size: (10 / 12) * 1rem;
+    out property <relative-font-size> hotkey-badge-size: 1.5rem;
+    // the URL / options-button row below the browser list
+    out property <relative-font-size> footer-height: 1.5rem;
 
     out property <color> label-color-hover: label-color;
     out property <color> secondary-label-color-hover: label-color;

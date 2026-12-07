@@ -1,7 +1,7 @@
+use std::fs;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
-use std::fs;
 
 use image::imageops::FilterType;
 use image::{ImageFormat, Rgba};
@@ -69,6 +69,9 @@ pub struct Config {
 #[serde(default)]
 pub struct BehavioralConfig {
     pub unwrap_urls: bool,
+
+    // Linux only: pass the opened browser an activation token, so it can take focus on Wayland
+    pub wayland_activation: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -81,6 +84,11 @@ pub struct UIConfig {
     pub quit_on_lost_focus: bool,
 
     pub theme: ConfiguredTheme,
+
+    pub text_size: ConfiguredTextSize,
+
+    // how many browsers the main window shows before the list scrolls
+    pub max_visible_browsers: i32,
 }
 
 impl Default for UIConfig {
@@ -89,8 +97,20 @@ impl Default for UIConfig {
             show_hotkeys: true,
             quit_on_lost_focus: false,
             theme: ConfiguredTheme::Auto,
+            text_size: ConfiguredTextSize::default(),
+            max_visible_browsers: 6,
         }
     }
+}
+
+// scales the main window's text and rows. There is no reliable cross-desktop way to read the
+// system font size yet (see xdg-desktop-portal#1591), so it is a setting of our own
+#[derive(Serialize, Deserialize, Debug, Copy, Clone, Default, PartialEq)]
+pub enum ConfiguredTextSize {
+    #[default]
+    Normal,
+    Large,
+    Larger,
 }
 
 #[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq)]
@@ -247,6 +267,7 @@ impl OSAppFinder {
 
     pub fn get_installed_browsers(&self) -> Vec<InstalledBrowser> {
         let schemes = vec![
+            ("discord", vec!["discord.com"]),
             ("figma", vec!["figma.com", "www.figma.com"]),
             ("freetube", vec!["youtube.com", "www.youtube.com", "youtu.be"]),
             ("linear", vec!["linear.app"]),

@@ -1,8 +1,28 @@
 name: CI
 run-name: CI Build
-on: [ push ]
+on: [ push, workflow_dispatch ]
 jobs:
+  cargo-deny:
+    # checks dependency licenses, sources and duplicates, see deny.toml.
+    # Kept in its own job without an environment, so it has no access to signing secrets.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+        with:
+          show-progress: false
+          persist-credentials: false
+      - name: Check dependencies
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command-arguments: bans licenses sources
+          # the Action's own Rust is too old to read our Cargo.toml
+          rust-version: stable
+
   build-linux:
+    needs: [ cargo-deny ]
     environment: PROD_2028
     runs-on: ubuntu-latest
     steps:
@@ -28,13 +48,12 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
             target/
-          key: ${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
             ${{ runner.os }}-cargo-
 
       - name: Install signify
-        run: cargo install signify --target-dir ./target/signify
+        run: cargo install signify --version 0.6.0 --locked --target-dir ./target/signify
 
       - name: Install Zig
         uses: mlugg/setup-zig@v2
@@ -42,7 +61,7 @@ jobs:
           version: 0.16.0
 
       - name: Install zigbuild
-        run: cargo install --locked cargo-zigbuild --target-dir ./target/zigbuild
+        run: cargo install cargo-zigbuild --version 0.24.1 --locked --target-dir ./target/zigbuild
 
       - name: Add Rust targets
         run: |
@@ -131,6 +150,7 @@ jobs:
             target/universal-unknown-linux-gnu/release/aarch64/browsers.aarch64.rpm
             target/universal-unknown-linux-gnu/release/armv7l/browsers.armhfp.rpm
   build-macos:
+    needs: [ cargo-deny ]
     environment: PROD_2028
     runs-on: macos-26
     steps:
@@ -149,14 +169,13 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
             target/
-          key: ${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
             ${{ runner.os }}-cargo-
       - name: Install signify
-        run: cargo install signify --target-dir ./target/signify
+        run: cargo install signify --version 0.6.0 --locked --target-dir ./target/signify
       - name: Install apple-codesign
-        run: cargo install apple-codesign --target-dir ./target/apple-codesign
+        run: cargo install apple-codesign --version 0.29.0 --locked --target-dir ./target/apple-codesign
       - name: Add Rust targets
         run: |
           rustup target add x86_64-apple-darwin
@@ -254,6 +273,7 @@ jobs:
             target/universal-apple-darwin/release/browsers_mac.tar.xz.sha256
             target/universal-apple-darwin/release/browsers_mac.tar.xz.sig
   build-windows:
+    needs: [ cargo-deny ]
     environment: PROD_2028
     runs-on: windows-latest
     steps:
@@ -272,16 +292,24 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
             target/
-          key: ${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          # .cargo/config.toml comes first, so that only caches built with the same compiler flags are reused.
+          key: ${{ runner.os }}-cargo-${{ hashFiles('.cargo/config.toml') }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-cargo-${{ hashFiles('.cargo/config.toml') }}-
       - name: Install signify
-        run: cargo install signify --target-dir ./target/signify
+        run: cargo install signify --version 0.6.0 --locked --target-dir ./target/signify
       - name: Add Rust targets
         run: |
           rustup target add x86_64-pc-windows-msvc
           rustup target add aarch64-pc-windows-msvc
+      - name: Install Clang for building Skia
+        # Skia is compiled from source (see .cargo/config.toml), and Microsoft's C++ headers
+        # require a newer Clang than the runner has
+        run: |
+          choco upgrade llvm --version=23.1.3 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "installing LLVM failed" }
+          "LLVM_HOME=$env:ProgramFiles\LLVM" >> $env:GITHUB_ENV
+        shell: pwsh
       - name: Test x86_64 binary
         run: |
           cargo build --target x86_64-pc-windows-msvc --release
@@ -289,6 +317,14 @@ jobs:
       - name: Test aarch64 binary
         run: |
           cargo build --target aarch64-pc-windows-msvc --release
+        shell: bash
+      - name: Check that the C/C++ runtime is linked statically
+        # lists the DLLs the exes import, llvm-readobj comes with the Clang installed above
+        run: |
+          imports=$("$LLVM_HOME/bin/llvm-readobj" --coff-imports target/{x86_64,aarch64}-pc-windows-msvc/release/browsers.exe)
+          if grep -iE 'Name: (msvcp|vcruntime|concrt)' <<< "$imports"; then
+            exit 1
+          fi
         shell: bash
       - name: Install tools
         run: |
@@ -313,13 +349,27 @@ jobs:
           set -x
           ./install.bat --silent
         shell: bash
+      - name: Build MSIX package
+        env:
+          MSIX_IDENTITY_NAME: ${{ secrets.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ secrets.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ secrets.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: ./build-windows-msix.sh
+        shell: bash
+      - name: Install MSIX package
+        # registers the unpacked layout, because the bundle is unsigned and cannot be installed
+        run: |
+          reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 1 /f
+          Add-AppxPackage -Register target\msix\x64\AppxManifest.xml -ErrorAction Stop
+        # Windows PowerShell, as the Appx module does not always load in pwsh
+        shell: powershell
       - name: End-to-end test - run Browsers
         run: |
-          install_dir="$PROGRAMFILES/software.Browsers"
-          cd "$install_dir"
+          # app execution alias of the MSIX package, runs it with the package identity
+          browsers="$LOCALAPPDATA/Microsoft/WindowsApps/browsers.exe"
           #set -x
           
-          command_output="$(./browsers.exe --no-gui https://browsers.software)"
+          command_output="$("$browsers" --no-gui https://browsers.software)"
           echo "$command_output"
           
           failed=false
@@ -355,6 +405,34 @@ jobs:
             exit 1
           fi
         shell: bash
+      - name: Windows App Certification Kit
+        # runs checks similar to Store certification, informational only so it can't block a release
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          $appcert = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          $report = "$env:GITHUB_WORKSPACE\target\msix\cert-report.xml"
+          [xml]$manifest = Get-Content target\msix\x64\AppxManifest.xml
+          # registered by the "Install MSIX package" step
+          $package = Get-AppxPackage -Name $manifest.Package.Identity.Name
+
+          & $appcert reset
+          & $appcert test -packagefullname $package.PackageFullName -reportoutputpath $report
+
+          [xml]$xml = Get-Content $report
+          # optional tests can fail without failing the overall result,
+          # e.g "Blocked executables" is expected, because we launch browsers
+          $xml.SelectNodes('//TEST') | Where-Object { $_.RESULT.InnerText.Trim() -ne 'PASS' } |
+            ForEach-Object { Write-Host "$($_.RESULT.InnerText.Trim()) - $($_.NAME) (optional: $($_.OPTIONAL))" }
+          Write-Host "Overall result: $($xml.REPORT.OVERALL_RESULT)"
+          if ($xml.REPORT.OVERALL_RESULT -eq 'FAIL') { exit 1 }
+        shell: powershell
+      - name: Upload certification report
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-cert-report
+          path: target/msix/cert-report.xml
+          if-no-files-found: warn
       - name: Upload release artifact
         uses: actions/upload-artifact@v7
         with:
@@ -367,6 +445,12 @@ jobs:
             target/universal-pc-windows-msvc/release/browsers_windows.tar.xz
             target/universal-pc-windows-msvc/release/browsers_windows.tar.xz.sha256
             target/universal-pc-windows-msvc/release/browsers_windows.tar.xz.sig
+      - name: Upload MSIX artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: msix-bundle
+          path: target/msix/Browsers.msixbundle
+
   release:
     needs: [ build-linux, build-macos, build-windows ]
     runs-on: ubuntu-latest
@@ -423,3 +507,31 @@ jobs:
             browsers-windows-artifacts/browsers_windows.tar.xz
             browsers-windows-artifacts/browsers_windows.tar.xz.sha256
             browsers-windows-artifacts/browsers_windows.tar.xz.sig
+  publish-ms-store:
+    needs: [ release ]
+    if: github.ref_type == 'tag'
+    environment: PROD_2028
+    runs-on: windows-latest
+    steps:
+      - name: Download MSIX artifact
+        # steps are skipped until the product exists in the Store, see BUILDING.md.
+        # Checked per step: a job's `if` can't see the environment's variables.
+        if: vars.MS_STORE_PRODUCT_ID != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: msix-bundle
+      - name: Set up Microsoft Store CLI
+        if: vars.MS_STORE_PRODUCT_ID != ''
+        uses: microsoft/microsoft-store-apppublisher@v1.4
+      - name: Submit to Microsoft Store
+        if: vars.MS_STORE_PRODUCT_ID != ''
+        env:
+          TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          SELLER_ID: ${{ secrets.MS_STORE_SELLER_ID }}
+          CLIENT_ID: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+          PRODUCT_ID: ${{ vars.MS_STORE_PRODUCT_ID }}
+        run: |
+          msstore reconfigure --tenantId "$TENANT_ID" --sellerId "$SELLER_ID" --clientId "$CLIENT_ID" --clientSecret "$CLIENT_SECRET"
+          msstore publish Browsers.msixbundle -id "$PRODUCT_ID"
+        shell: bash

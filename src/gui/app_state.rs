@@ -4,7 +4,7 @@ use url::Url;
 
 use crate::CommonBrowserProfile;
 use crate::url_rule::UrlGlobMatcher;
-use crate::utils::{BehavioralConfig, Config, ConfiguredTheme, ProfileAndOptions, UIConfig};
+use crate::utils::{BehavioralConfig, Config, ConfiguredTextSize, ConfiguredTheme, ProfileAndOptions, UIConfig};
 
 // plain, framework-agnostic mirror of a browser (+ profile) entry - gets converted into the
 // generated slint::BrowserItem for display, see gui::main_window::to_browser_item
@@ -58,11 +58,14 @@ pub struct UIVisualSettings {
     pub show_hotkeys: bool,
     pub quit_on_lost_focus: bool,
     pub theme: ConfiguredTheme,
+    pub text_size: ConfiguredTextSize,
+    pub max_visible_browsers: i32,
 }
 
 #[derive(Clone, Debug)]
 pub struct UIBehavioralSettings {
     pub unwrap_urls: bool,
+    pub wayland_activation: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -112,12 +115,15 @@ fn map_as_visual_settings(ui_config: &UIConfig) -> UIVisualSettings {
         show_hotkeys: ui_config.show_hotkeys,
         quit_on_lost_focus: ui_config.quit_on_lost_focus,
         theme: ui_config.theme,
+        text_size: ui_config.text_size,
+        max_visible_browsers: ui_config.max_visible_browsers,
     }
 }
 
 fn map_as_ui_behavioural_settings(behavior: &BehavioralConfig) -> UIBehavioralSettings {
     UIBehavioralSettings {
         unwrap_urls: behavior.unwrap_urls,
+        wayland_activation: behavior.wayland_activation,
     }
 }
 
