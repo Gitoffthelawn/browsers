@@ -31,6 +31,16 @@ The C/C++ runtime is linked statically (`.cargo/config.toml`), and there is no p
 so the first build compiles Skia from source. It needs Python 3 and LLVM/Clang 22 or newer,
 with `LLVM_HOME` pointing to it.
 
+# Build Windows MSI installers
+
+In Git Bash on Windows:
+
+    ./build-windows-msi.sh
+
+This creates unsigned `target/msi/Browsers_x64.msi` and `target/msi/Browsers_arm64.msi`,
+which install for all users.
+No extra tools are needed for packaging, see `extra/windows/msi/build-msi.ps1`.
+
 # Build Windows MSIX package
 
 Needs Windows 10 2004 (build 19041) or newer to run.
@@ -51,8 +61,9 @@ To try it locally without signing, enable Developer Mode in Windows and register
 
 ## Publishing to the Store from CI
 
-CI builds the bundle on every push, and submits it to the Store on tags once `MS_STORE_PRODUCT_ID` is set.
+CI builds the bundle on every push, and submits it to the Store on tags.
 The first submission has to be made by hand in Partner Center.
+The Store's "What's new" text comes from the tag's section in `CHANGELOG.md`.
 
 Variables in the `PROD_2028` environment:
 
