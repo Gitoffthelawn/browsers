@@ -171,33 +171,19 @@ impl BrowserCommon {
             debug!("Launching: {:?}", cmd);
             return cmd;
         } else if cfg!(target_os = "linux") {
-            let has_url_placeholder = command_arguments
-                .iter()
-                .any(|arg| arg.eq_ignore_ascii_case("%u"));
-
-            let arguments = if has_url_placeholder {
-                replace_url_placeholder(command_arguments, app_url.as_str())
+            let incognito_args: &[String] = if incognito_mode {
+                self.supported_app.get_incognito_args()
             } else {
-                command_arguments.to_vec()
+                &[]
             };
 
             let mut cmd = Command::new(main_command.to_string());
-
-            // this might mess up the command,
-            // if `main_command` is not yet the actual program that takes the incognito argument;
-            // that's because the actual program might be in `arguments` (depends what's in the .desktop file)
-            if incognito_mode && self.supported_app.supports_incognito() {
-                let incognito_args = self.supported_app.get_incognito_args();
-                cmd.args(incognito_args);
-            }
-
-            cmd.args(arguments);
-            cmd.args(profile_args);
-
-            // Non-browser apps don't have the placeholder
-            if !has_url_placeholder {
-                cmd.arg(app_url);
-            }
+            cmd.args(linux_command_arguments(
+                command_arguments,
+                incognito_args,
+                &profile_args,
+                app_url.as_str(),
+            ));
 
             return cmd;
         } else if cfg!(target_os = "windows") {
@@ -216,6 +202,35 @@ impl BrowserCommon {
 
         unimplemented!("platform is not supported yet");
     }
+}
+
+// the arguments from the .desktop file, with the URL, incognito and profile arguments filled in
+fn linux_command_arguments(
+    command_arguments: &[String],
+    incognito_args: &[String],
+    profile_args: &[String],
+    app_url: &str,
+) -> Vec<String> {
+    let mut arguments = replace_url_placeholder(command_arguments, app_url);
+
+    // Right before the URL (or `--`, after which nothing is read as an option),
+    // because the first words can belong to a wrapper, e.g. `flatpak run` or `env`.
+    let position = command_arguments
+        .iter()
+        .position(|arg| arg == "--" || arg == "@@u" || arg.eq_ignore_ascii_case("%u"))
+        .unwrap_or(arguments.len());
+    arguments.splice(position..position, incognito_args.iter().cloned());
+    arguments.extend_from_slice(profile_args);
+
+    // Non-browser apps don't have the placeholder
+    let has_url_placeholder = command_arguments
+        .iter()
+        .any(|arg| arg.eq_ignore_ascii_case("%u"));
+    if !has_url_placeholder {
+        arguments.push(app_url.to_string());
+    }
+
+    return arguments;
 }
 
 fn replace_url_placeholder(command_arguments: &[String], app_url: &str) -> Vec<String> {
@@ -1152,6 +1167,46 @@ mod tests {
             profile_restricted_url_patterns: Vec::new(),
         };
         CommonBrowserProfile::new(&installed_profile, Arc::new(app))
+    }
+
+    #[test]
+    fn linux_arguments_have_url_incognito_and_profile_in_place() {
+        let split = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        // .desktop arguments, incognito arguments, expected result
+        let cases = [
+            ("%U", "", "URL --profile"),
+            ("%U", "--incognito", "--incognito URL --profile"),
+            ("-- %U", "--incognito", "--incognito -- URL --profile"),
+            (
+                "run com.google.Chrome @@u %U @@",
+                "--incognito",
+                "run com.google.Chrome --incognito @@u URL @@ --profile",
+            ),
+            (
+                "X=1 /snap/bin/chromium %U",
+                "--incognito",
+                "X=1 /snap/bin/chromium --incognito URL --profile",
+            ),
+            (
+                "--new-window %u",
+                "--private-window",
+                "--new-window --private-window URL --profile",
+            ),
+            (
+                "run com.google.Chrome",
+                "--incognito",
+                "run com.google.Chrome --incognito --profile URL",
+            ),
+        ];
+        for (command_arguments, incognito_args, expected) in cases {
+            let arguments = linux_command_arguments(
+                &split(command_arguments),
+                &split(incognito_args),
+                &split("--profile"),
+                "URL",
+            );
+            assert_eq!(arguments, split(expected));
+        }
     }
 
     fn profiles() -> VisibleAndHiddenProfiles {
