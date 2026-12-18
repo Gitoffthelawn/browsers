@@ -3,6 +3,12 @@
 name: Update metadata
 
 on:
+  # from ci.yml, after a release
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       version:
@@ -48,6 +54,23 @@ jobs:
           key: ${{ runner.os }}-tuftool-0.17.1
       - name: Install tuftool
         run: command -v tuftool || cargo install tuftool --version 0.17.1 --locked
+      - name: Download the archives
+        # only a release has them, the weekly run signs what is published
+        if: inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            assets="$(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            for archive in browsers_mac.tar.gz browsers_windows.tar.gz browsers_linux.tar.gz; do
+              # a platform that has no archive on the release is left out
+              if grep -qx "$archive" <<< "$assets"; then
+                gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" \
+                  --pattern "$archive" --dir "$RUNNER_TEMP/archive"
+              fi
+            done
+          fi
       - name: Sign
         env:
           TUF_ONLINE_KEY: ${{ secrets.TUF_ONLINE_KEY }}
@@ -56,7 +79,13 @@ jobs:
           key_file="$RUNNER_TEMP/online.pem"
           trap 'rm -f "$key_file"' EXIT
           (umask 077 && printf '%s\n' "$TUF_ONLINE_KEY" > "$key_file")
-          tools/tuf_publish.sh site "$key_file" "$VERSION"
+          archives=()
+          for archive in "$RUNNER_TEMP"/archive/browsers_*.tar.gz; do
+            if [ -f "$archive" ]; then
+              archives+=("$archive")
+            fi
+          done
+          tools/tuf_publish.sh site "$key_file" "$VERSION" "${archives[@]}"
       - name: Commit
         id: commit
         working-directory: site
